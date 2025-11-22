@@ -1,10 +1,16 @@
-name: Daily AI News Clipper
+name: Bi-Weekly Blockchain News (Mon, Thu)
 
 on:
   schedule:
-    # UTC 23:00 = 한국 시간(KST) 오전 08:00
-    - cron: '0 23 * * *'
-  workflow_dispatch: # 깃허브 웹에서 수동으로 버튼 눌러 실행 가능하게 함
+    # Cron 표현식 설명 (UTC 기준):
+    # '0 23 * * 0,3' 해석:
+    # - 분: 0
+    # - 시: 23 (오후 11시 UTC) -> 한국 시간(KST)으로 다음 날 오전 8시
+    # - 요일: 0(일요일), 3(수요일)
+    # 결론: 일요일 밤 23시(한국 월요일 아침 8시), 수요일 밤 23시(한국 목요일 아침 8시)에 실행
+    - cron: '0 23 * * 0,3'
+  
+  workflow_dispatch: # 수동 실행 버튼 유지
 
 jobs:
   build:
@@ -26,7 +32,6 @@ jobs:
 
     - name: Run Script
       env:
-        # GitHub Repository Settings > Secrets에서 설정한 변수들
         OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         EMAIL_USER: ${{ secrets.EMAIL_USER }}
         EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
