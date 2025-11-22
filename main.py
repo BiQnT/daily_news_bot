@@ -1,70 +1,86 @@
 import os
 import smtplib
 import feedparser
+import time
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
-from datetime import datetime
+from datetime import datetime, timedelta
 from openai import OpenAI
 from dotenv import load_dotenv
 
-# 로컬 테스트용 .env 파일 로드 (GitHub Actions에서는 Secrets로 대체됨)
+# 로컬 테스트용 .env 파일 로드
 load_dotenv()
 
-# --- 설정값 (환경변수에서 불러옴) ---
+# --- 설정값 ---
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-EMAIL_USER = os.getenv("EMAIL_USER")     # 본인 지메일 주소
-EMAIL_PASS = os.getenv("EMAIL_PASS")     # 구글 앱 비밀번호 (16자리)
-EMAIL_TO = os.getenv("EMAIL_TO")         # 받는 사람 이메일
-# 관심 키워드 설정 (원하는 대로 수정하세요)
-KEYWORDS = KEYWORDS = [
-    # 1. 블록체인 기술 & 연구 (Global Trends)
-    "Blockchain Scalability",      # 확장성 문제 (Layer 2, Sharding 등)
-    "Zero Knowledge Proof",        # 영지식 증명 (프라이버시 및 효율성 연구 핵심)
-    "Modular Blockchain",          # 모듈러 블록체인 트렌드
+EMAIL_USER = os.getenv("EMAIL_USER")
+EMAIL_PASS = os.getenv("EMAIL_PASS")
+EMAIL_TO = os.getenv("EMAIL_TO")
 
-    # 2. 스테이블 코인 & 페이먼트 (Payment Research)
-    "Stablecoin Regulation",       # 글로벌 규제 동향
-    "Crypto Payment Infrastructure", # 결제 인프라 구축 기술
-    "CBDC vs Stablecoin",          # 중앙은행 디지털화폐 vs 스테이블코인
-
-    # 3. 한국 규제 및 정책 (Korean Regulations) - *필수*
-    "금융위원회 가상자산",          # 금융위 발표 자료 및 정책
-    "가상자산 이용자 보호법",       # 최근 시행된 핵심 법안
-    "토큰 증권 STO"                # 한국형 증권형 토큰 규제
+# 관심 키워드 (블록체인 & 규제 중심)
+KEYWORDS = [
+    "Blockchain Scalability",      
+    "Zero Knowledge Proof",        
+    "Modular Blockchain",          
+    "Stablecoin Regulation",       
+    "Crypto Payment Infrastructure", 
+    "CBDC vs Stablecoin",          
+    "금융위원회 가상자산",          
+    "가상자산 이용자 보호법",       
+    "토큰 증권 STO"                
 ]
 
 client = OpenAI(api_key=OPENAI_API_KEY)
 
 def fetch_news_rss(keyword):
-    """구글 뉴스 RSS를 통해 최신 뉴스 3개를 가져옵니다."""
-    # 구글 뉴스 RSS URL (한국어 설정)
+    """
+    구글 뉴스 RSS에서 키워드 검색 후, 
+    '최근 7일 이내'의 뉴스만 필터링하여 최대 3개를 반환합니다.
+    """
     encoded_keyword = keyword.replace(" ", "+")
     url = f"https://news.google.com/rss/search?q={encoded_keyword}&hl=ko&gl=KR&ceid=KR:ko"
     
     feed = feedparser.parse(url)
     articles = []
     
-    # 상위 3개만 추출
-    for entry in feed.entries[:3]:
-        articles.append({
-            "title": entry.title,
-            "link": entry.link,
-            "pubDate": entry.published
-        })
+    # 기준 날짜 설정 (현재 시간 - 7일)
+    one_week_ago = datetime.now() - timedelta(days=7)
+    
+    for entry in feed.entries:
+        # 뉴스 항목에 발행일 정보가 있는지 확인
+        if hasattr(entry, 'published_parsed') and entry.published_parsed:
+            # feedparser의 시간 구조체(struct_time)를 datetime 객체로 변환
+            pub_date = datetime.fromtimestamp(time.mktime(entry.published_parsed))
+            
+            # 7일 이내 기사인지 확인
+            if pub_date >= one_week_ago:
+                articles.append({
+                    "title": entry.title,
+                    "link": entry.link,
+                    "pubDate": entry.published
+                })
+        else:
+            # 날짜 정보가 없으면 일단 포함 (드문 경우)
+            articles.append({
+                "title": entry.title,
+                "link": entry.link,
+                "pubDate": "날짜 정보 없음"
+            })
+
+        # 유효한 기사가 3개가 차면 중단 (너무 많이 가져오면 비용/시간 낭비)
+        if len(articles) >= 3:
+            break
+            
     return articles
 
 def summarize_article(title, link):
-    """GPT-4o-mini를 사용하여 뉴스 제목과 문맥을 기반으로 요약합니다."""
-    # 비용 절감을 위해 본문 스크래핑 대신 제목 위주로 추론하거나, 
-    # 필요 시 requests/BeautifulSoup으로 본문을 긁어와서 넣을 수 있습니다.
-    # 여기서는 속도를 위해 '제목'을 보고 내용을 유추하여 요약하는 프롬프트를 씁니다.
-    
+    """GPT-4o-mini를 사용하여 뉴스 제목과 링크를 기반으로 요약합니다."""
     prompt = f"""
     뉴스 제목: {title}
     링크: {link}
     
     위 뉴스의 핵심 내용을 예상하여 한 문장으로 요약하고, 
-    이것이 개발자나 업계에 미칠 시사점(Insight)을 한 문장으로 덧붙여줘.
+    이것이 블록체인/핀테크 연구원에게 미칠 시사점(Insight)을 한 문장으로 덧붙여줘.
     형식:
     - 요약: ...
     - 인사이트: ...
@@ -74,7 +90,7 @@ def summarize_article(title, link):
         response = client.chat.completions.create(
             model="gpt-4o-mini",
             messages=[
-                {"role": "system", "content": "You are a helpful tech news analyst."},
+                {"role": "system", "content": "You are a helpful blockchain tech analyst."},
                 {"role": "user", "content": prompt}
             ]
         )
@@ -92,7 +108,6 @@ def send_email(subject, html_content):
     msg.attach(MIMEText(html_content, 'html'))
 
     try:
-        # Gmail SMTP 서버 설정
         server = smtplib.SMTP('smtp.gmail.com', 587)
         server.starttls()
         server.login(EMAIL_USER, EMAIL_PASS)
@@ -105,20 +120,28 @@ def send_email(subject, html_content):
 def main():
     print("뉴스 수집 및 요약 시작...")
     today_date = datetime.now().strftime("%Y-%m-%d")
-    email_html = f"<h2>📅 {today_date} Tech News Briefing</h2><hr>"
+    
+    # 이메일 본문 시작
+    email_html = f"<h2>📅 {today_date} Blockchain & Tech Briefing</h2><hr>"
+    
+    news_found = False # 뉴스가 하나라도 있었는지 체크
 
     for keyword in KEYWORDS:
         print(f"🔍 '{keyword}' 검색 중...")
         articles = fetch_news_rss(keyword)
         
+        if not articles:
+            continue
+            
+        news_found = True
         email_html += f"<h3 style='color: #2E86C1;'>#{keyword}</h3><ul>"
         
         for article in articles:
             summary = summarize_article(article['title'], article['link'])
-            # HTML 포맷팅
             email_html += f"""
             <li style='margin-bottom: 15px;'>
-                <a href='{article['link']}' style='font-weight: bold; font-size: 16px;'>{article['title']}</a><br>
+                <a href='{article['link']}' style='font-weight: bold; font-size: 16px;'>{article['title']}</a>
+                <span style='font-size: 12px; color: gray;'>({article['pubDate']})</span><br>
                 <p style='background-color: #f4f4f4; padding: 10px; border-radius: 5px; font-size: 14px;'>
                     {summary.replace(chr(10), '<br>')}
                 </p>
@@ -128,7 +151,10 @@ def main():
 
     email_html += "<hr><p style='font-size: 12px; color: gray;'>This email was generated by AI Agent.</p>"
     
-    send_email(f"[Daily AI News] {today_date} 뉴스 요약", email_html)
+    if news_found:
+        send_email(f"[Daily BlockChain News] {today_date} 뉴스 요약", email_html)
+    else:
+        print("📭 최근 7일간 새로운 뉴스가 없어 메일을 보내지 않았습니다.")
 
 if __name__ == "__main__":
     main()
